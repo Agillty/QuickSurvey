@@ -261,7 +261,7 @@ static int update_graph(Config *cfg, Graph *g, Doc *docs, int n_docs) {
              cfg->out_dir);
     snprintf(html_path, sizeof(html_path), "%s/graph.html", cfg->out_dir);
     export_json(g, docs, n_docs, summary, json_path);
-    export_html(g, html_path, "QuickSurvey 知識圖譜");
+    export_html(g, html_path, "QuickSurvey 知識圖譜", summary);
 
     printf("\n更新後摘要：\n%s\n", summary);
     printf("圖譜已更新，存為第 %d 次執行（重新整理瀏覽器即可看到新圖）。\n",
@@ -460,7 +460,7 @@ int main(int argc, char **argv) {
              cfg.out_dir);
     snprintf(html_path, sizeof(html_path), "%s/graph.html", cfg.out_dir);
     export_json(&g, docs, n_docs, summary, json_path);
-    export_html(&g, html_path, "QuickSurvey 知識圖譜");
+    export_html(&g, html_path, "QuickSurvey 知識圖譜", summary);
 
     /* 10. 報告 */
     printf("\n%s\n", summary);
