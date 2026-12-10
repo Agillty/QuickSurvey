@@ -34,6 +34,9 @@ static void usage(const char *prog) {
         "QuickSurvey - PDF 知識圖譜與內化學習工具\n"
         "用法：%s [選項] <PDF 目錄>\n"
         "（會遞歸掃描目錄下所有子目錄的 *.pdf）\n"
+        "不帶任何參數執行（或雙擊 exe）會進入精靈模式：\n"
+        "  互動式輸入目錄 → 掃描建圖 → 顯示摘要 → 開啟圖譜，\n"
+        "  並可選擇是否更新圖譜（更積極的合併／簡化）。\n"
         "選項：\n"
         "  -o, --out DIR            輸出目錄（預設 ./out）\n"
         "  --db PATH                SQLite 路徑（預設 <out>/quick_survey.db）\n"
@@ -196,6 +199,77 @@ static char *docid_dedup(char *docid, char **used, int n_used) {
     return tmp;
 }
 
+/* ------------------------------------------------------------------ */
+/* 精靈模式輔助（無參數執行／雙擊 exe 時使用）                          */
+/* ------------------------------------------------------------------ */
+
+/* 讀取一行輸入（去掉行尾換行）；失敗時清空緩衝 */
+static void prompt_line(const char *question, char *buf, size_t cap) {
+    printf("%s", question);
+    fflush(stdout);
+    if (!fgets(buf, (int)cap, stdin)) { buf[0] = '\0'; return; }
+    buf[strcspn(buf, "\r\n")] = '\0';
+}
+
+/* 以系統預設瀏覽器開啟檔案（失敗時不影響主流程） */
+#ifdef _WIN32
+static void open_in_browser(const char *path) {
+    char cmd[1200];
+    snprintf(cmd, sizeof(cmd), "cmd /c start \"\" \"%s\"", path);
+    int rc = system(cmd);
+    (void)rc;
+}
+#else
+static void open_in_browser(const char *path) {
+    char cmd[1200];
+    snprintf(cmd, sizeof(cmd),
+             "xdg-open \"%s\" >/dev/null 2>&1 || open \"%s\" >/dev/null 2>&1",
+             path, path);
+    int rc = system(cmd);
+    (void)rc;
+}
+#endif
+
+/* 精靈「更新圖譜」：在既有圖譜上執行更積極的內化
+ * （降低合併閾值、增加強化輪數），重新分析、摘要，
+ * 並存為新的 run 版本、重新匯出 */
+static int update_graph(Config *cfg, Graph *g, Doc *docs, int n_docs) {
+    InternalizeConfig u = cfg->icfg;
+    u.merge_similar = 1;
+    if (u.merge_threshold > 0.30) u.merge_threshold -= 0.10;
+    u.prune = 1;
+    u.reinforce = 1;
+    u.rounds += 1;
+    qs_log(1, "[wizard] 更新圖譜：合併閾值 %.2f、強化輪數 %d\n",
+           u.merge_threshold, u.rounds);
+
+    internalize(g, docs, n_docs, u);
+    graph_rebuild_label_map(g);
+    analyze_pagerank(g, cfg->pagerank_damp, cfg->pagerank_iter, 1e-6);
+    analyze_cluster(g);
+
+    char *summary = summarize_text(g, docs, n_docs);
+    int prev = store_run_count(cfg->db_path);
+    if (store_save_graph(cfg->db_path, g, docs, n_docs, summary,
+                         prev + 1) != 0) {
+        qs_log(1, "[wizard] 資料庫寫入失敗（仍繼續匯出）\n");
+    }
+    store_close();
+
+    char json_path[1024], html_path[1024];
+    snprintf(json_path, sizeof(json_path), "%s/knowledge_graph.json",
+             cfg->out_dir);
+    snprintf(html_path, sizeof(html_path), "%s/graph.html", cfg->out_dir);
+    export_json(g, docs, n_docs, summary, json_path);
+    export_html(g, html_path, "QuickSurvey 知識圖譜");
+
+    printf("\n更新後摘要：\n%s\n", summary);
+    printf("圖譜已更新，存為第 %d 次執行（重新整理瀏覽器即可看到新圖）。\n",
+           prev + 1);
+    free(summary);
+    return 0;
+}
+
 int main(int argc, char **argv) {
     setup_console_utf8();
     Config cfg;
@@ -214,6 +288,25 @@ int main(int argc, char **argv) {
     cfg.pagerank_iter = 30;
 
     const char *input_dir = NULL;
+    int wizard = 0;
+
+    /* 精靈模式：不帶參數（例如雙擊 exe）時互動式引導 */
+    static char wiz_dir[1024], wiz_py[1024];
+    if (argc == 1) {
+        wizard = 1;
+        printf("==============================================\n");
+        printf("   QuickSurvey PDF 知識圖譜精靈\n");
+        printf("==============================================\n");
+        strcpy(wiz_dir, ".");
+        prompt_line("請輸入要掃描的 PDF 目錄（直接按 Enter 使用目前目錄）：\n> ",
+                    wiz_dir, sizeof(wiz_dir));
+        if (wiz_dir[0] == '\0') strcpy(wiz_dir, ".");
+        prompt_line("請輸入 Python 路徑（直接按 Enter 使用預設 python）：\n> ",
+                    wiz_py, sizeof(wiz_py));
+        if (wiz_py[0] != '\0') cfg.python = wiz_py;
+        input_dir = wiz_dir;
+    }
+
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i];
         if ((!strcmp(a, "-o") || !strcmp(a, "--out")) && i + 1 < argc)
@@ -321,7 +414,8 @@ int main(int argc, char **argv) {
         int rc = system(cmd);
         if (rc != 0) {
             qs_log(1, "[main] 前處理失敗（rc=%d）。請確認已安裝 "
-                     "pypdf 與 jieba，或用 --tokens 指定既有 JSONL。\n", rc);
+                     "pypdf 與 jieba、用 --python 指定完整的 Python 路徑，"
+                     "或用 --tokens 指定既有 JSONL。\n", rc);
             return 1;
         }
     }
@@ -374,6 +468,22 @@ int main(int argc, char **argv) {
     printf("  結構化資料：%s\n", json_path);
     printf("  互動圖譜　：%s\n", html_path);
     printf("  資料庫　　：%s（第 %d 次執行）\n", cfg.db_path, run_version);
+
+    /* 精靈模式：開啟圖譜、提供更新圖譜選項、等待視窗關閉 */
+    if (wizard) {
+        printf("\n正在以瀏覽器開啟圖譜...\n");
+        open_in_browser(html_path);
+        char ans[16] = "";
+        prompt_line("是否更新圖譜（更積極的融合／簡化）？[y/N]：",
+                    ans, sizeof(ans));
+        if (ans[0] == 'y' || ans[0] == 'Y')
+            update_graph(&cfg, &g, docs, n_docs);
+        else
+            printf("已跳過圖譜更新。\n");
+        printf("\n按 Enter 鍵結束...");
+        fflush(stdout);
+        getchar();
+    }
 
     free(summary);
     qs_docs_free(docs, n_docs);
