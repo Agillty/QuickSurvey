@@ -114,7 +114,7 @@ int export_html(Graph *g, const char *out_path, const char *title) {
 
     char *esc_title = qs_json_escape(title && *title ? title : "知識圖譜");
 
-    fputs("<!DOCTYPE html>\n<html lang=\"zh-Hant-Hant\">\n<head>\n"
+    fputs("<!DOCTYPE html>\n<html lang=\"zh-Hant\">\n<head>\n"
           "<meta charset=\"utf-8\">\n"
           "<meta name=\"viewport\" content=\"width=device-width,"
           " initial-scale=1\">\n<title>", f);
@@ -196,12 +196,12 @@ int export_html(Graph *g, const char *out_path, const char *title) {
         "cy.on('tap','node',function(e){var d=e.data();"
         "document.getElementById('info').innerHTML="
         "'<b>'+d.label+'</b><br>weight: '+d.weight.toFixed(3)+"
-        "<br>PageRank: '+d.pagerank.toFixed(5)+"
-        "<br>集群: '+d.cluster+'<br>出現文件數: '+d.ndocs+"
-        "<br>語言: '+(d.lang===0?'中文':'英文');});\n"
+        "'<br>PageRank: '+d.pagerank.toFixed(5)+"
+        "'<br>集群: '+d.cluster+'<br>出現文件數: '+d.ndocs+"
+        "'<br>語言: '+(d.lang===0?'中文':'英文');});\n"
         "cy.on('tap',function(e){if(e.target===cy){"
         "document.getElementById('info').innerHTML="
-        "'點擊節點檢視細節；滚輪縮放、拖曳平移。';}});\n"
+        "'點擊節點檢視細節；滾輪縮放、拖曳平移。';}});\n"
         "var nodes=ELEMENTS.nodes.slice().sort(function(a,b){"
         "return b.data.weight-a.data.weight;}).slice(0,10);\n"
         "var ol=document.getElementById('toplist');\n"
