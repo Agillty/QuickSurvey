@@ -18,6 +18,17 @@
 #define QS_SEP '/'
 #endif
 
+#ifdef _WIN32
+#include <windows.h>
+/* 將主控台設為 UTF-8 代碼頁，避免中文輸出被 cp950 解碼成亂碼 */
+static void setup_console_utf8(void) {
+    SetConsoleOutputCP(CP_UTF8);
+    SetConsoleCP(CP_UTF8);
+}
+#else
+static void setup_console_utf8(void) { }
+#endif
+
 static void usage(const char *prog) {
     fprintf(stderr,
         "QuickSurvey - PDF 知識圖譜與內化學習工具\n"
@@ -186,6 +197,7 @@ static char *docid_dedup(char *docid, char **used, int n_used) {
 }
 
 int main(int argc, char **argv) {
+    setup_console_utf8();
     Config cfg;
     memset(&cfg, 0, sizeof(cfg));
     cfg.python = "python";
