@@ -22,6 +22,7 @@ static void usage(const char *prog) {
     fprintf(stderr,
         "QuickSurvey - PDF 知識圖譜與內化學習工具\n"
         "用法：%s [選項] <PDF 目錄>\n"
+        "（會遞歸掃描目錄下所有子目錄的 *.pdf）\n"
         "選項：\n"
         "  -o, --out DIR            輸出目錄（預設 ./out）\n"
         "  --db PATH                SQLite 路徑（預設 <out>/quick_survey.db）\n"
@@ -41,33 +42,96 @@ static void usage(const char *prog) {
         prog);
 }
 
-/* 目錄下所有 *.pdf（不區分大小寫），依名稱排序 */
+/* 目錄下所有 *.pdf（不區分大小寫，遞歸含子目錄），
+ * 傳回相對於 dir 的路徑，依路徑排序 */
+#define QS_MAX_DEPTH 32
+
+static int pdf_add(char ***list, int *n, int *cap, const char *rel) {
+    if (*n == *cap) {
+        *cap *= 2;
+        *list = (char **)realloc(*list, (size_t)*cap * sizeof(char *));
+    }
+    (*list)[(*n)++] = qs_strdup(rel);
+    return 0;
+}
+
 #ifdef _WIN32
 #include <windows.h>
-static int scan_pdfs(const char *dir, char ***out, int *out_n) {
+static int pdf_scan_rec(const char *dir, const char *rel,
+                        char ***list, int *n, int *cap, int depth) {
+    if (depth > QS_MAX_DEPTH) return 0;
     char pattern[1200];
-    snprintf(pattern, sizeof(pattern), "%s%c*.pdf", dir, QS_SEP);
+    snprintf(pattern, sizeof(pattern), "%s%c*", dir, QS_SEP);
     WIN32_FIND_DATAA fd;
     HANDLE h = FindFirstFileA(pattern, &fd);
-    if (h == INVALID_HANDLE_VALUE) {
+    if (h == INVALID_HANDLE_VALUE) return 0; /* 子目錄無法開啟時跳過 */
+    do {
+        const char *name = fd.cFileName;
+        if (!strcmp(name, ".") || !strcmp(name, "..")) continue;
+        char relbuf[1100], full[1200];
+        if (*rel) snprintf(relbuf, sizeof(relbuf), "%s%c%s", rel, QS_SEP, name);
+        else      snprintf(relbuf, sizeof(relbuf), "%s", name);
+        snprintf(full, sizeof(full), "%s%c%s", dir, QS_SEP, name);
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+            /* 跳過 junction／符號連結，避免遞歸繞圈 */
+            if (fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) continue;
+            pdf_scan_rec(full, relbuf, list, n, cap, depth + 1);
+        } else {
+            size_t len = strlen(name);
+            if (len >= 5 && QS_STRICMP(name + len - 4, ".pdf") == 0)
+                pdf_add(list, n, cap, relbuf);
+        }
+    } while (FindNextFileA(h, &fd));
+    FindClose(h);
+    return 0;
+}
+static int pdf_dir_exists(const char *dir) {
+    DWORD attr = GetFileAttributesA(dir);
+    return attr != INVALID_FILE_ATTRIBUTES
+        && (attr & FILE_ATTRIBUTE_DIRECTORY) != 0;
+}
+#else
+#include <dirent.h>
+static int pdf_scan_rec(const char *dir, const char *rel,
+                        char ***list, int *n, int *cap, int depth) {
+    if (depth > QS_MAX_DEPTH) return 0;
+    DIR *d = opendir(dir);
+    if (!d) return 0; /* 子目錄無法開啟時跳過 */
+    struct dirent *ent;
+    while ((ent = readdir(d)) != NULL) {
+        const char *name = ent->d_name;
+        if (!strcmp(name, ".") || !strcmp(name, "..")) continue;
+        char relbuf[1100], full[1200];
+        if (*rel) snprintf(relbuf, sizeof(relbuf), "%s%c%s", rel, QS_SEP, name);
+        else      snprintf(relbuf, sizeof(relbuf), "%s", name);
+        snprintf(full, sizeof(full), "%s%c%s", dir, QS_SEP, name);
+        struct stat st;
+        if (stat(full, &st) == 0 && S_ISDIR(st.st_mode)) {
+            pdf_scan_rec(full, relbuf, list, n, cap, depth + 1);
+        } else {
+            size_t len = strlen(name);
+            if (len >= 5 && QS_STRICMP(name + len - 4, ".pdf") == 0)
+                pdf_add(list, n, cap, relbuf);
+        }
+    }
+    closedir(d);
+    return 0;
+}
+static int pdf_dir_exists(const char *dir) {
+    struct stat st;
+    return stat(dir, &st) == 0 && S_ISDIR(st.st_mode);
+}
+#endif
+
+static int scan_pdfs(const char *dir, char ***out, int *out_n) {
+    if (!pdf_dir_exists(dir)) {
         qs_log(1, "[main] 無法開啟目錄 %s\n", dir);
         return -1;
     }
     int cap = 16, n = 0;
     char **list = (char **)malloc((size_t)cap * sizeof(char *));
-    do {
-        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
-        const char *name = fd.cFileName;
-        size_t len = strlen(name);
-        if (len < 5) continue;
-        if (QS_STRICMP(name + len - 4, ".pdf") != 0) continue;
-        if (n == cap) {
-            cap *= 2;
-            list = (char **)realloc(list, (size_t)cap * sizeof(char *));
-        }
-        list[n++] = qs_strdup(name);
-    } while (FindNextFileA(h, &fd));
-    FindClose(h);
+    if (!list) return -1;
+    pdf_scan_rec(dir, "", &list, &n, &cap, 0);
     for (int i = 0; i < n; i++)
         for (int j = i + 1; j < n; j++)
             if (strcmp(list[i], list[j]) > 0) {
@@ -76,35 +140,6 @@ static int scan_pdfs(const char *dir, char ***out, int *out_n) {
     *out = list; *out_n = n;
     return 0;
 }
-#else
-#include <dirent.h>
-static int scan_pdfs(const char *dir, char ***out, int *out_n) {
-    DIR *d = opendir(dir);
-    if (!d) { qs_log(1, "[main] 無法開啟目錄 %s\n", dir); return -1; }
-    int cap = 16, n = 0;
-    char **list = (char **)malloc((size_t)cap * sizeof(char *));
-    struct dirent *ent;
-    while ((ent = readdir(d)) != NULL) {
-        const char *name = ent->d_name;
-        size_t len = strlen(name);
-        if (len < 5) continue;
-        if (QS_STRICMP(name + len - 4, ".pdf") != 0) continue;
-        if (n == cap) {
-            cap *= 2;
-            list = (char **)realloc(list, (size_t)cap * sizeof(char *));
-        }
-        list[n++] = qs_strdup(name);
-    }
-    closedir(d);
-    for (int i = 0; i < n; i++)
-        for (int j = i + 1; j < n; j++)
-            if (strcmp(list[i], list[j]) > 0) {
-                char *t = list[i]; list[i] = list[j]; list[j] = t;
-            }
-    *out = list; *out_n = n;
-    return 0;
-}
-#endif
 
 static int ensure_dir(const char *path) {
     if (QS_MKDIR(path) == 0 || errno == EEXIST) return 0;
@@ -112,18 +147,42 @@ static int ensure_dir(const char *path) {
     return -1;
 }
 
-/* 由檔案路徑取.basename（去尾、去 .pdf）作為 docid */
-static char *basename_noext(const char *path) {
-    const char *base = strrchr(path, '\\');
-    const char *sep = strchr(path, '/');
-    if (sep && (!base || sep > base)) base = sep;
-    base = base ? base + 1 : path;
-    size_t len = strlen(base);
-    if (len > 4 && QS_STRICMP(base + len - 4, ".pdf") == 0) len -= 4;
-    char *r = (char *)malloc(len + 1);
-    memcpy(r, base, len);
-    r[len] = '\0';
+/* 由相對路徑產生 docid：分隔符換成 _、去 .pdf 副檔名
+ * （例：sub\report.pdf → sub_report，避免子目錄同名檔碰撞） */
+static char *docid_from_rel(const char *rel) {
+    size_t n = strlen(rel);
+    char *r = (char *)malloc(n + 1);
+    size_t k = 0;
+    for (size_t i = 0; i < n; i++) {
+        char c = rel[i];
+        if (c == '\\' || c == '/') c = '_';
+        r[k++] = c;
+    }
+    r[k] = '\0';
+    if (k > 4 && QS_STRICMP(r + k - 4, ".pdf") == 0) r[k - 4] = '\0';
     return r;
+}
+
+/* docid 去重：若與已用 id 重複，附加序號直到唯一 */
+static char *docid_dedup(char *docid, char **used, int n_used) {
+    int clash = 0;
+    for (int i = 0; i < n_used; i++)
+        if (strcmp(used[i], docid) == 0) { clash = 1; break; }
+    if (!clash) return docid;
+    char *tmp = docid;
+    int seq = 2;
+    size_t need;
+    do {
+        need = strlen(tmp) + 16;
+        char *next = (char *)malloc(need);
+        snprintf(next, need, "%s_%d", tmp, seq++);
+        free(tmp);
+        tmp = next;
+        clash = 0;
+        for (int i = 0; i < n_used; i++)
+            if (strcmp(used[i], tmp) == 0) { clash = 1; break; }
+    } while (clash);
+    return tmp;
 }
 
 int main(int argc, char **argv) {
@@ -223,27 +282,21 @@ int main(int argc, char **argv) {
         snprintf(manbuf, sizeof(manbuf), "%s/manifest.txt", cfg.out_dir);
         FILE *mf = fopen(manbuf, "wb");
         if (!mf) { qs_log(1, "[main] 無法寫入 %s\n", manbuf); return 1; }
+        char **used_ids = (char **)calloc((size_t)n_pdfs, sizeof(char *));
+        int n_used_ids = 0;
         for (int i = 0; i < n_pdfs; i++) {
-            char *docid = basename_noext(pdfs[i]);
-            /* docid 去重 */
-            for (int j = 0; j < i; j++) {
-                char *prev = basename_noext(pdfs[j]);
-                if (strcmp(prev, docid) == 0) {
-                    char *tmp = docid;
-                    docid = (char *)malloc(strlen(docid) + 16);
-                    sprintf(docid, "%s_%d", tmp, i + 1);
-                    free(tmp);
-                }
-                free(prev);
-            }
-            /* 先組出完整路徑再寫入 */
+            char *docid = docid_from_rel(pdfs[i]);
+            docid = docid_dedup(docid, used_ids, n_used_ids);
+            used_ids[n_used_ids++] = docid;
+            /* 先組出完整路徑再寫入（pdfs[i] 為相對於 input_dir 的路徑） */
             char fullpath[1024];
             snprintf(fullpath, sizeof(fullpath), "%s%c%s",
                      input_dir, QS_SEP, pdfs[i]);
             fprintf(mf, "%s\t%s\n", docid, fullpath);
-            free(docid);
         }
         fclose(mf);
+        for (int i = 0; i < n_used_ids; i++) free(used_ids[i]);
+        free(used_ids);
 
         putenv("PYTHONIOENCODING=utf-8");
         char cmd[4096];
