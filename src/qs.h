@@ -182,7 +182,8 @@ int  store_run_count(const char *db_path);
 /* ------------------------------------------------------------------ */
 int export_json(Graph *g, Doc *docs, int n_docs, const char *summary,
                 const char *out_path);
-int export_html(Graph *g, const char *out_path, const char *title);
+int export_html(Graph *g, const char *out_path, const char *title,
+                const char *summary);
 
 /* ------------------------------------------------------------------ */
 /* 設定                                                               */
@@ -195,7 +196,7 @@ typedef struct {
     const char *helper;        /* pdf_helper.py 路徑 */
     const char *db_path;       /* SQLite 路徑 */
     int    verbose;
-    int    cooc_max_terms;     /* 共现取每文件前 K 詞 */
+    int    cooc_max_terms;     /* 共現取每文件前 K 詞 */
     InternalizeConfig icfg;
     double pagerank_damp;
     int    pagerank_iter;
