@@ -1,0 +1,19 @@
+# 編譯產物
+build/
+quicksurvey.exe
+*.o
+*.exe
+
+# 執行輸出（tokens、資料庫、JSON、HTML）
+out/
+
+# 範例 PDF（可由 tools/make_samples.py 重新產生）
+data/
+
+# Python 快取
+__pycache__/
+*.pyc
+
+# 編輯器/系統檔
+.vscode/
+Thumbs.db
