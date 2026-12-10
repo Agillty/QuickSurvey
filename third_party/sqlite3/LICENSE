@@ -1,0 +1,13 @@
+SQLite 源碼（sqlite3.c / sqlite3.h / sqlite3ext.h）來自官方
+amalgamation（https://sqlite.org/），版本 3.55.0。
+
+SQLite 授權條款（Public Domain）：
+
+  May 29, 2005
+
+  The author disclaims copyright to this source code.  In place of
+  a legal notice, here is a blessing:
+
+      May you do good and not evil.
+      May you find forgiveness for yourself and forgive others.
+      May you share freely, never taking more than you give.
