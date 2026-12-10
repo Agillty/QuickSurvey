@@ -1,5 +1,13 @@
 {
   "$schema": "https://opencode.ai/config.json",
+  "permission": {
+    "bash": {
+      "*": "allow",
+      "git merge*": "deny",
+      "git push --force*": "deny",
+      "git push*": "ask"
+    }
+  },
   "providers": {
     "agilab": {
       "name": "AGILAB",
